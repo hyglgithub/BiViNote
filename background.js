@@ -229,6 +229,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         dsSendToBilibiliTab({ type: 'ds-error', error: fatal, requestId: rid });
         return false;
       }
+      // 流干净结束但服务端明确给出失败状态（response/status 或 quasi_status）时，
+      // 也按错误处理，避免只显示半截内容却被当成完成。
+      const status = processor.getStatus();
+      if (status && ['FAILED', 'ERROR', 'CANCELED', 'CANCELLED'].includes(String(status).toUpperCase())) {
+        delete dsSseProcessors[rid];
+        dsSendToBilibiliTab({ type: 'ds-error', error: `DeepSeek 响应未完成（状态：${status}）`, requestId: rid });
+        return false;
+      }
+      if (status && !processor.isFinished()) {
+        console.warn(
+          `[BiViNote] DeepSeek 流结束但未收到 FINISHED，最后状态：${status}`,
+          { requestId: rid, tokenUsage: processor.getTokenUsage() }
+        );
+      }
       const tail = processor.flush();
       if (tail) dsSendToBilibiliTab({ type: 'ds-chunk', text: tail, requestId: rid });
       delete dsSseProcessors[rid];
@@ -548,7 +562,7 @@ chrome.storage.local.get(['chatId_clear', 'chatId_summary'], (stored) => {
   if (stored.chatId_summary) chatIds.summary = stored.chatId_summary;
 });
 
-// 会话键被外部删除（options 切换模型类型）时同步清内存，避免复用旧模型会话
+// 会话键被外部删除（如设置恢复默认）时同步清内存，避免复用旧会话
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   for (const key of Object.keys(changes)) {
@@ -670,15 +684,15 @@ function dsSendToBilibiliTab(msg) {
   chrome.tabs.sendMessage(dsSenderTabId, msg).catch(() => {});
 }
 
-// 解析全局模型配置（文档整理统一使用），expert 模式强制关闭搜索
+// 解析全局能力配置（文档整理统一使用）：联网搜索 / 深度思考。
+// DeepSeek 现由服务端自动选择模型，model_type 不再由用户选择。
 async function dsResolveModelConfig() {
   return new Promise((resolve) => {
     chrome.storage.local.get('bivinote_settings', (result) => {
       const s = (result && result.bivinote_settings) || {};
-      const modelType = s.deepseekModelType === 'expert' ? 'expert' : 'default';
-      const searchEnabled = modelType === 'expert' ? false : s.deepseekSearch === true;
+      const searchEnabled = s.deepseekSearch === true;
       const thinkingEnabled = s.deepseekThinking !== false; // 默认 true
-      resolve({ modelType, searchEnabled, thinkingEnabled });
+      resolve({ searchEnabled, thinkingEnabled });
     });
   });
 }
@@ -713,18 +727,17 @@ async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear') {
   }
   const chatId = chatIds[taskId] || null;
 
-  // 读取全局模型配置（若读取失败，按默认 default + thinking 发送）
-  let modelConfig = { modelType: 'default', searchEnabled: false, thinkingEnabled: true };
+  // 读取全局能力配置（若读取失败，按默认：不联网 + 深度思考发送）
+  let modelConfig = { searchEnabled: false, thinkingEnabled: true };
   try {
     modelConfig = await dsResolveModelConfig();
   } catch (e) {
-    modelConfig = { modelType: 'default', searchEnabled: false, thinkingEnabled: true };
+    modelConfig = { searchEnabled: false, thinkingEnabled: true };
   }
 
   chrome.tabs.sendMessage(tab.id, {
     type: 'ds-inject-request',
     payload: { prompt: fullPrompt, chatId, requestId, taskId,
-               modelType: modelConfig.modelType,
                searchEnabled: modelConfig.searchEnabled,
                thinkingEnabled: modelConfig.thinkingEnabled }
   }).catch((e) => {
@@ -734,7 +747,6 @@ async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear') {
         chrome.tabs.sendMessage(tab.id, {
           type: 'ds-inject-request',
           payload: { prompt: fullPrompt, chatId, requestId, taskId,
-                     modelType: modelConfig.modelType,
                      searchEnabled: modelConfig.searchEnabled,
                      thinkingEnabled: modelConfig.thinkingEnabled }
         });
@@ -765,6 +777,11 @@ function dsCreateSSEProcessor(requestId) {
   // emittedLen 记录已下发过的文本长度，快照重复下发时只补发增量，避免重复。
   let fragments = [];
   let fragSeq = 0;
+  // 服务端状态/用量：真实流末尾会发 {"p":"response/status","o":"SET","v":"FINISHED"}
+  // 与 {"p":"response","o":"BATCH","v":[{p:"quasi_status"...},{p:"accumulated_token_usage"...}]}
+  let serverStatus = null;
+  let quasiStatus = null;
+  let tokenUsage = null;
 
   function isThinkType(type) {
     return type === 'THINK' || type === 'THINKING' || type === 'reasoning';
@@ -919,7 +936,11 @@ function dsCreateSSEProcessor(requestId) {
     }
     // ready/update_session/close 等事件负载没有 p/o/v，不参与增量处理，
     // 避免其字段（如 click_behavior）被粘性路径误当正文。
-    if (!('p' in data) && !('o' in data) && !('v' in data)) return null;
+    // 但旧格式（OpenAI choices delta / type:"text"）同样没有 p/o/v，
+    // 需放行到后面的兼容分支，否则旧流会整段丢失。
+    if (!('p' in data) && !('o' in data) && !('v' in data)) {
+      if (!data.choices && data.type !== 'text') return null;
+    }
 
     // 粘性 op/path：官方 DeltaParser 对缺省 o/p 沿用上一条增量
     const op = data.o !== undefined ? data.o : lastOp;
@@ -928,16 +949,36 @@ function dsCreateSSEProcessor(requestId) {
     lastOp = op;
     lastPath = path;
 
+    // 0) 服务端状态/元数据：不是正文增量
+    //    {"p":"response/status","o":"SET","v":"FINISHED"}
+    //    {"p":"response","o":"BATCH","v":[{"p":"quasi_status","v":"FINISHED"},
+    //                                     {"p":"accumulated_token_usage","v":127}, ...]}
+    if (path === 'response/status') {
+      if (typeof data.v === 'string') serverStatus = data.v;
+      return null;
+    }
+    if (path === 'response' && op === 'BATCH' && Array.isArray(data.v)) {
+      for (const sub of data.v) {
+        if (!sub || typeof sub !== 'object') continue;
+        if (sub.p === 'quasi_status' && typeof sub.v === 'string') quasiStatus = sub.v;
+        else if (sub.p === 'accumulated_token_usage' && typeof sub.v === 'number') tokenUsage = sub.v;
+      }
+      return null;
+    }
+
     // 1) 初始响应/完整消息快照：{ v: { response: { fragments: [...] } } }
     const resp = data.v && data.v.response;
     if (resp && Array.isArray(resp.fragments)) {
       return applyFragmentsSnapshot(resp.fragments) || null;
     }
 
-    // 2) fragments 数组整体快照/追加（快照常常不带 o，粘性为 SET）
+    // 2) fragments 数组整体快照/追加（快照不带 o；仅显式 APPEND 视为追加）
     if (path === 'response/fragments') {
       if (Array.isArray(data.v)) {
-        return (op === 'APPEND' ? applyFragmentsAppend(data.v) : applyFragmentsSnapshot(data.v)) || null;
+        // 只有显式 o:"APPEND" 才是数组追加；缺省 o 的数组按整包快照处理。
+        // 真实流里快照前通常有一条 elapsed_secs 的 SET（粘性 SET），但协议顺序
+        // 若变成上一条为 APPEND，也不会把全文快照误判成增量。
+        return ((data.o === 'APPEND' ? applyFragmentsAppend(data.v) : applyFragmentsSnapshot(data.v))) || null;
       }
       return null;
     }
@@ -1011,7 +1052,16 @@ function dsCreateSSEProcessor(requestId) {
     return '';
   }
 
-  return { processChunk, flush, getChatId: () => chatId, getMessageId: () => messageId, getError: () => fatalError };
+  return {
+    processChunk,
+    flush,
+    getChatId: () => chatId,
+    getMessageId: () => messageId,
+    getError: () => fatalError,
+    getStatus: () => serverStatus || quasiStatus,
+    isFinished: () => serverStatus === 'FINISHED' || quasiStatus === 'FINISHED',
+    getTokenUsage: () => tokenUsage,
+  };
 }
 
 // ── B站笔记保存（记笔记）────────────────────────────

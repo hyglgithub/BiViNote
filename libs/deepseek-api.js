@@ -109,7 +109,7 @@
   }
 
   // 获取页面客户端版本。
-  // 官方服务端校验 x-client-version：Expert 模型要求较新的客户端，版本过旧会经 event: hint
+  // 官方服务端校验 x-client-version：版本过旧会经 event: hint
   // 返回 {"type":"error","finish_reason":"unsupported_client_by_model"} 拒绝（见 background 处理）。
   // 优先读页面暴露的版本；读不到用当前官方 x-client-version（2.4.0）兜底。
   // 注意：官方自 v2.4.0 起不再发送 x-app-version；用旧 app-version（20241129.1）配新客户端会触发
@@ -297,8 +297,8 @@
     let response;
     try {
       const cfg = modelConfig || {};
-      const modelType = cfg.modelType === 'expert' ? 'expert' : 'default';
-      const searchEnabled = modelType === 'expert' ? false : cfg.searchEnabled === true;
+      // DeepSeek 服务端自动选择模型，model_type 固定发 default（首条语义）。
+      const searchEnabled = cfg.searchEnabled === true;
       const thinkingEnabled = cfg.thinkingEnabled !== false; // 默认 true
       response = await fetchWithTimeout("https://chat.deepseek.com/api/v0/chat/completion", {
         method: "POST",
@@ -307,7 +307,7 @@
         body: JSON.stringify({
           chat_session_id: sessionId,
           parent_message_id: null,
-          model_type: modelType,
+          model_type: "default",
           prompt,
           ref_file_ids: [],
           thinking_enabled: thinkingEnabled,
@@ -462,8 +462,8 @@
     if (!msg) return;
 
     if (msg.type === "DEEPSEEK_SEND") {
-      const { prompt, chatId, requestId, modelType, searchEnabled, thinkingEnabled } = msg;
-      sendDeepSeekMessage(prompt, chatId, requestId || crypto.randomUUID(), { modelType, searchEnabled, thinkingEnabled });
+      const { prompt, chatId, requestId, searchEnabled, thinkingEnabled } = msg;
+      sendDeepSeekMessage(prompt, chatId, requestId || crypto.randomUUID(), { searchEnabled, thinkingEnabled });
     } else if (msg.type === "DEEPSEEK_ABORT") {
       stopStream(msg.chatId, msg.messageId);
     }

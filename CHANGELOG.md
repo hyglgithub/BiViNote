@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.4.0] - 2026-12-03
+### Changed
+- 模型设置简化：DeepSeek 现由服务端自动选择模型，移除 Default / Expert 模型类型选择；「联网搜索」「深度思考」改为独立开关，expert 不再固定关闭联网
+- 请求体 `model_type` 固定为 `default`（官方网页端首条消息语义），`x-client-version` 保持 2.4.0 不变
+
+### Fixed
+- 流式解析增强：识别 `response/status` 与 `response` BATCH 元数据（完成状态、token 用量），流结束但状态为失败时明确报错
+- 整包 fragments 快照仅在显式 `o:"APPEND"` 时按追加处理，避免协议顺序变化时误判
+- 修复「无 p/o/v 事件过滤」误伤旧格式兼容分支的问题（OpenAI delta / type:text）
+
 ## [3.3.2] - 2026-12-02
 ### Fixed
 - 修复从「稍后再看」/收藏夹等 `/list/` 播放页进入视频时面板空白：BVID 提取增加 URL 查询参数 `bvid` 回退（仍校验 `BV...` 格式），字幕、章节、视频信息正常加载
