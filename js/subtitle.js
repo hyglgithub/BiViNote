@@ -48,8 +48,15 @@
   // ── 提取 BVID ──
 
   function extractBvid(url) {
+    // 常规视频页：/video/BVxxxx
     const match = url.match(/\/video\/(BV[\w]+)/);
-    return match ? match[1] : '';
+    if (match) return match[1];
+    // 列表播放页（稍后再看 / 收藏夹等）：/list/...?bvid=BVxxxx
+    try {
+      const bvid = new URL(url, location.origin).searchParams.get('bvid') || '';
+      if (/^BV[\w]+$/.test(bvid)) return bvid;
+    } catch {}
+    return '';
   }
 
   // ── 获取视频元素 ──
