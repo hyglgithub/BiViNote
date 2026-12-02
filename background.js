@@ -753,6 +753,104 @@ function dsCreateSSEProcessor(requestId) {
   let fatalError = null;  // 服务端拒绝类事件（如 unsupported_client_by_model）
   const taskId = dsRequestIdToTaskId[requestId] || 'clear';
 
+  // ── 对齐官方前端 DeltaParser 的增量语义 ──
+  // 官方协议里后续文本增量常常只带 {"v":"..."}，不带 p/o：缺省的 o/p 沿用上一条
+  // delta（粘性）；「创建新片段」的整包快照 {"p":"response/fragments","v":[THINK, RESPONSE]}
+  // 也不带 o（沿用上一条的 SET）。旧实现只认 o==="APPEND" 的数组、且把无 p 的文本一律
+  // 当作思考内容 → RESPONSE 片段从不上线，正文被吞进 think，response 为空
+  // （表现为整理完成后面板空白、历史记录空白）。
+  let lastOp = 'SET';
+  let lastPath = '';
+  // 当前消息的 fragments 模型：{ id, type, content, emittedLen }
+  // emittedLen 记录已下发过的文本长度，快照重复下发时只补发增量，避免重复。
+  let fragments = [];
+  let fragSeq = 0;
+
+  function isThinkType(type) {
+    return type === 'THINK' || type === 'THINKING' || type === 'reasoning';
+  }
+
+  // 搜索/工具/文件类片段不是正文，不下发（避免把工具结果混进笔记）
+  function isSkipType(type) {
+    return type === 'SEARCH' || type === 'TOOL_SEARCH' || type === 'TOOL_OPEN' ||
+      type === 'TOOL_FIND' || type === 'FILE' || type === 'TIP';
+  }
+
+  // 按片段类型下发文本，并在 THINK ↔ 正文切换时补 <think>/</think> 标记
+  function emitFragmentText(frag, text) {
+    if (!text) return '';
+    if (isSkipType(frag.type)) return '';
+    if (isThinkType(frag.type)) {
+      if (!inThink) { inThink = true; return '<think>' + text; }
+      return text;
+    }
+    if (inThink) { inThink = false; return '</think>' + text; }
+    return text;
+  }
+
+  // 应用整包 fragments 快照（初始响应体 / 不带 o 的 SET）
+  function applyFragmentsSnapshot(list) {
+    const byId = new Map(fragments.map(f => [String(f.id), f]));
+    const next = list.map((item, i) => {
+      const id = item && item.id != null ? item.id : 'i' + i;
+      const prev = byId.get(String(id)) || null;
+      const type = (item && item.type) || (prev && prev.type) || 'RESPONSE';
+      const content = typeof item.content === 'string' ? item.content : '';
+      const prevLen = prev ? prev.emittedLen : 0;
+      const frag = { id, type, content, emittedLen: content.length };
+      byId.delete(String(id));
+      return { frag, newText: content.length > prevLen ? content.slice(prevLen) : '' };
+    });
+    fragments = next.map(x => x.frag);
+    let out = '';
+    for (const x of next) out += emitFragmentText(x.frag, x.newText);
+    return out;
+  }
+
+  // 应用 fragments 数组增量（APPEND）
+  function applyFragmentsAppend(list) {
+    let out = '';
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const type = item.type || 'RESPONSE';
+      const content = typeof item.content === 'string' ? item.content : '';
+      let frag = item.id != null
+        ? fragments.find(f => String(f.id) === String(item.id))
+        : null;
+      if (!frag) {
+        frag = { id: item.id != null ? item.id : 's' + (++fragSeq), type, content: '', emittedLen: 0 };
+        fragments.push(frag);
+      }
+      const newText = content.length > frag.emittedLen ? content.slice(frag.emittedLen) : '';
+      frag.type = type;
+      frag.content = content;
+      frag.emittedLen = content.length;
+      out += emitFragmentText(frag, newText);
+    }
+    return out;
+  }
+
+  // 应用 fragments/<idx>/content 的 SET/APPEND 文本
+  function applyFragmentContent(index, value, op) {
+    let frag = index === -1 ? fragments[fragments.length - 1] : fragments[index];
+    if (!frag && fragments.length) frag = fragments[fragments.length - 1];
+    if (!frag) {
+      // 未见过 fragments 模型时兜底：按正文增量处理
+      if (inThink) { inThink = false; return '</think>' + value; }
+      return value || '';
+    }
+    const v = typeof value === 'string' ? value : '';
+    if (op === 'APPEND') {
+      frag.content += v;
+      frag.emittedLen = frag.content.length;
+      return emitFragmentText(frag, v);
+    }
+    const newText = v.length > frag.emittedLen ? v.slice(frag.emittedLen) : '';
+    frag.content = v;
+    frag.emittedLen = v.length;
+    return emitFragmentText(frag, newText);
+  }
+
   function processChunk(chunk) {
     let text = '';
     try {
@@ -819,53 +917,47 @@ function dsCreateSSEProcessor(requestId) {
         `DeepSeek 拒绝请求（${data.finish_reason || 'unknown'}）`;
       return null;
     }
-    if (data.o === 'SET' || data.o === 'BATCH') return null;
-    const path = Array.isArray(data.p) ? data.p.join('/') : data.p;
-    const resp = data.v?.response;
+    // ready/update_session/close 等事件负载没有 p/o/v，不参与增量处理，
+    // 避免其字段（如 click_behavior）被粘性路径误当正文。
+    if (!('p' in data) && !('o' in data) && !('v' in data)) return null;
 
-    if (resp?.fragments && Array.isArray(resp.fragments)) {
-      const parts = [];
-      for (const frag of resp.fragments) {
-        const content = frag.content || '';
-        if (!content) continue;
-        if (frag.type === 'THINK' || frag.type === 'THINKING' || frag.type === 'reasoning') {
-          if (!inThink) { inThink = true; parts.push('<think>'); }
-          parts.push(content);
-        } else {
-          if (inThink) { inThink = false; parts.push('</think>'); }
-          parts.push(content);
-        }
+    // 粘性 op/path：官方 DeltaParser 对缺省 o/p 沿用上一条增量
+    const op = data.o !== undefined ? data.o : lastOp;
+    const rawPath = Array.isArray(data.p) ? data.p.join('/') : data.p;
+    const path = rawPath !== undefined ? rawPath : lastPath;
+    lastOp = op;
+    lastPath = path;
+
+    // 1) 初始响应/完整消息快照：{ v: { response: { fragments: [...] } } }
+    const resp = data.v && data.v.response;
+    if (resp && Array.isArray(resp.fragments)) {
+      return applyFragmentsSnapshot(resp.fragments) || null;
+    }
+
+    // 2) fragments 数组整体快照/追加（快照常常不带 o，粘性为 SET）
+    if (path === 'response/fragments') {
+      if (Array.isArray(data.v)) {
+        return (op === 'APPEND' ? applyFragmentsAppend(data.v) : applyFragmentsSnapshot(data.v)) || null;
       }
-      return parts.length > 0 ? parts.join('') : null;
+      return null;
     }
 
-    if (data.o === 'APPEND' && Array.isArray(data.v)) {
-      const parts = [];
-      for (const item of data.v) {
-        const content = item.content || '';
-        if (item.type === 'THINK' || item.type === 'THINKING' || item.type === 'reasoning') {
-          if (!inThink) { inThink = true; parts.push('<think>'); }
-          if (content) parts.push(content);
-        } else if (item.type === 'RESPONSE' || item.type === 'TEXT' || item.type === 'text') {
-          if (inThink) { inThink = false; parts.push('</think>'); }
-          if (content) parts.push(content);
-        } else {
-          if (content) parts.push(content);
-        }
+    // 3) fragments/<idx>/content（-1 表示最后一段；无 p 的粘性增量也落到这里）
+    const contentMatch = typeof path === 'string' &&
+      path.match(/^response\/fragments\/([^/]+)\/content$/);
+    if (contentMatch) {
+      let index = contentMatch[1] === '-1' ? -1 : parseInt(contentMatch[1], 10);
+      if (index === -1) index = fragments.length - 1;
+      if (typeof data.v === 'string' && data.v) {
+        return applyFragmentContent(index, data.v, op === 'APPEND' ? 'APPEND' : 'SET') || null;
       }
-      return parts.length > 0 ? parts.join('') : null;
+      return null;
     }
 
-    if (data.o === 'APPEND' && typeof data.v === 'string') {
-      return data.v || null;
-    }
+    // 4) fragments 的其他子路径（elapsed_secs/references/stage_id 等）忽略
+    if (typeof path === 'string' && path.indexOf('response/fragments') === 0) return null;
 
-    if (path?.includes('reasoning') && typeof data.v === 'string') {
-      if (!data.v) return null;
-      if (!inThink) { inThink = true; return `<think>${data.v}`; }
-      return data.v;
-    }
-
+    // 5) 兼容旧格式
     if (data.type === 'thinking') {
       const content = typeof data.v === 'string' ? data.v : data.content || '';
       if (!content) return null;
@@ -887,9 +979,19 @@ function dsCreateSSEProcessor(requestId) {
       return parts.length > 0 ? parts.join('') : null;
     }
 
-    if (typeof data.v === 'string') {
+    if (path?.includes('reasoning') && typeof data.v === 'string') {
       if (!data.v) return null;
-      if (!path && inThink) return data.v;
+      if (!inThink) { inThink = true; return `<think>${data.v}`; }
+      return data.v;
+    }
+
+    if (op === 'APPEND' && typeof data.v === 'string' && data.v) {
+      if (inThink) { inThink = false; return `</think>${data.v}`; }
+      return data.v;
+    }
+
+    // 无 fragments 模型、无粘性路径的老式纯文本流
+    if (!path && typeof data.v === 'string' && data.v && fragments.length === 0) {
       if (inThink) { inThink = false; return `</think>${data.v}`; }
       return data.v;
     }
