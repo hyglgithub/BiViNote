@@ -140,7 +140,9 @@
       }
 
       const afterCount = next.length - 1 - affected;
-      if (afterCount >= 2) {
+      if (afterCount !== 1) {
+        // 末尾追加（0）或后面有多张（≥2）：新增一张拼图；
+        // 只有「后面恰好一张」时才重拼尾部，避免出现 8/1 的尾部。
         next.push([overflow]);
         return normalizeSheets(next, itemsById);
       }

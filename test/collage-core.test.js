@@ -67,13 +67,24 @@ test('中间插入且后面只有一张拼图：尾部重拼为均匀的 6/6/5',
   assert.deepEqual(sheets.map(s => s.length), [6, 6, 5]);
 });
 
-test('插入到最后一张且已满：重拼最后一张，避免 8/1', () => {
+test('插入到最后一张且已满：新增末尾拼图（8/8/1）', () => {
   const items = makeItems(16);
   let sheets = core.buildSheets(items);
   const newItem = { id: 'x', timeSeconds: 200, createdAt: 1000 };
   items.push(newItem);
   sheets = core.insertItem(sheets, newItem, mapOf(items));
-  assert.deepEqual(sheets.map(s => s.length), [8, 5, 4]);
+  assert.deepEqual(sheets.map(s => s.length), [8, 8, 1]);
+});
+
+test('按时间顺序逐张添加 15 张：切分为 8/7，而非 5/5/5', () => {
+  const items = [];
+  let sheets = [];
+  for (let i = 0; i < 15; i++) {
+    const item = { id: `s${i}`, timeSeconds: i * 10, createdAt: i };
+    items.push(item);
+    sheets = core.insertItem(sheets, item, mapOf(items));
+  }
+  assert.deepEqual(sheets.map(s => s.length), [8, 7]);
 });
 
 test('删除且后面有多张拼图：当前留空，后面完全不动', () => {
