@@ -245,6 +245,7 @@
 
     if (msg.type === 'ds-chunk') {
       if (msg.requestId && msg.requestId !== task.activeRequestId) return;
+      if (task.state === 'uploading') setState(task, 'reading');
       processChunk(task, msg.text, msg.chatId);
     } else if (msg.type === 'ds-done') {
       if (msg.requestId && msg.requestId !== task.activeRequestId) return;
@@ -257,10 +258,13 @@
       emit(task, 'error', msg.error);
       setState(task, 'error');
     } else if (msg.type === 'ds-upload-progress') {
+      // 用户已停止或切视频后，迟到的上传事件不应把面板拉回「上传中」
+      if (task.state !== 'uploading') return;
       emit(task, 'upload', { current: msg.current, total: msg.total });
     } else if (msg.type === 'ds-upload-result') {
+      if (task.state !== 'uploading') return;
       emit(task, 'uploadResult', msg);
-      if (task.state === 'uploading') setState(task, 'reading');
+      setState(task, 'reading');
     }
   });
 

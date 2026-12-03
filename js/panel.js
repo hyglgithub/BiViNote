@@ -533,9 +533,10 @@ B站视频字幕：
       const s = window.BiViNote.state;
       const stats = window.BiViNote.collage?.getStats?.();
       const count = stats?.screenshotCount || 0;
-      if (s.settings.deepseekSendImages && count > 0) {
-        hintEl.textContent = count > 100
-          ? `已选 ${count} 张截图，将发送前 100 张`
+      const total = count + (stats?.droppedCount || 0);
+      if (s.settings.deepseekSendImages && total > 0) {
+        hintEl.textContent = total > 100
+          ? `已选 ${total} 张截图，将发送前 100 张`
           : `将随文档发送 ${count} 张截图`;
         hintEl.style.display = '';
       } else {

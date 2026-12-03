@@ -57,7 +57,10 @@
 
     let nextSheets = sheets.map(sheet => sheet.screenshotIds.slice());
     for (const id of lastIds) {
-      if (!nextIds.has(id)) nextSheets = core.removeItem(nextSheets, id, itemsById);
+      if (!nextIds.has(id)) {
+        nextSheets = core.removeItem(nextSheets, id, itemsById);
+        bitmaps.delete(id);
+      }
     }
     const added = capped.items
       .filter(item => !lastIds.has(item.id))

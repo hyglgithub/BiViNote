@@ -169,7 +169,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       message.prompt,
       requestId,
       message.taskId || 'clear',
-      Array.isArray(message.images) ? message.images : []
+      Array.isArray(message.images) ? message.images : [],
+      sender.tab?.id
     );
     sendResponse({ ok: true, requestId });
     return true;
@@ -729,12 +730,17 @@ async function dsResolveModelConfig() {
   });
 }
 
-async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear', images = []) {
+async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear', images = [], senderTabId = null) {
   // 不清空 dsSseProcessors，保留运行中任务的处理器状态（如 inThink）
   dsRequestIdToTaskId[requestId] = taskId;
 
-  const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (activeTabs[0]?.id) dsSenderTabId = activeTabs[0].id;
+  // 事件必须回到发起请求的标签页；切到其他标签页也不应丢失流式输出
+  if (senderTabId) {
+    dsSenderTabId = senderTabId;
+  } else {
+    const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (activeTabs[0]?.id) dsSenderTabId = activeTabs[0].id;
+  }
 
   let tab;
   try {
