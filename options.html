@@ -983,6 +983,7 @@
 
                 <div class="model-group">
                     <div class="model-group-title">能力开关</div>
+                    <p class="model-desc">三个能力开启越少，响应越快；按需开启。</p>
                     <div class="model-switch-row">
                         <div>
                             <div class="model-switch-label">联网搜索</div>
@@ -996,6 +997,13 @@
                             <div class="model-switch-hint">推理更深、回答更严谨，速度略慢。</div>
                         </div>
                         <label class="switch"><input type="checkbox" id="model-thinking"><span class="slider"></span></label>
+                    </div>
+                    <div class="model-switch-row">
+                        <div>
+                            <div class="model-switch-label">发送截图给 AI</div>
+                            <div class="model-switch-hint">开启后，文档整理会把当前视频的截图拼成图片随文档发送；最多 100 张截图，截图会上传到 DeepSeek。</div>
+                        </div>
+                        <label class="switch"><input type="checkbox" id="model-send-images"><span class="slider"></span></label>
                     </div>
                 </div>
 

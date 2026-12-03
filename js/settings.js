@@ -25,6 +25,7 @@
     deepseekBiliName: '',
     deepseekSearch: false,
     deepseekThinking: true,
+    deepseekSendImages: false,
     customPrompts: [],
     promoteComment: true,
     showFloatToolbar: true,

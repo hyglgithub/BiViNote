@@ -92,6 +92,7 @@ async function getModelConfig() {
   return {
     search: settings.deepseekSearch === true,
     thinking: settings.deepseekThinking !== false, // 默认 true
+    sendImages: settings.deepseekSendImages === true,
   };
 }
 
@@ -99,19 +100,26 @@ async function renderModelSection() {
   const cfg = await getModelConfig();
   document.getElementById('model-search').checked = cfg.search;
   document.getElementById('model-thinking').checked = cfg.thinking;
+  document.getElementById('model-send-images').checked = cfg.sendImages;
 }
 
 async function onModelChange() {
   const searchEl = document.getElementById('model-search');
   const thinkingEl = document.getElementById('model-thinking');
-  await saveSettings({ deepseekSearch: searchEl.checked, deepseekThinking: thinkingEl.checked });
+  const sendImagesEl = document.getElementById('model-send-images');
+  await saveSettings({
+    deepseekSearch: searchEl.checked,
+    deepseekThinking: thinkingEl.checked,
+    deepseekSendImages: sendImagesEl.checked,
+  });
 }
 
 function wireModelSection() {
   document.getElementById('model-search').addEventListener('change', onModelChange);
   document.getElementById('model-thinking').addEventListener('change', onModelChange);
+  document.getElementById('model-send-images').addEventListener('change', onModelChange);
   document.getElementById('btn-reset-model').addEventListener('click', async () => {
-    await saveSettings({ deepseekSearch: false, deepseekThinking: true });
+    await saveSettings({ deepseekSearch: false, deepseekThinking: true, deepseekSendImages: false });
     await renderModelSection();
   });
 }
