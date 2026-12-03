@@ -526,6 +526,7 @@ B站视频字幕：
     let noteSaved = {};
     let currentPromptType = 'summary';
     let autoScroll = true;
+    let uploadLogPending = false;
 
     refreshImageHint = function () {
       const hintEl = panelEl.querySelector('#bn-ds-image-hint');
@@ -718,7 +719,13 @@ B站视频字幕：
         if (thinkEl) thinkEl.style.display = '';
         if (resultEl) resultEl.style.display = 'none';
       } else if (dsState === 'reading') {
-        if (thinkEl) thinkEl.style.display = '';
+        if (thinkEl) {
+          thinkEl.style.display = '';
+          if (uploadLogPending) {
+            thinkEl.textContent += '\n──────── 思考过程 ────────\n';
+            uploadLogPending = false;
+          }
+        }
         if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
       } else if (dsState === 'responding' || dsState === 'done') {
         if (thinkEl) thinkEl.style.display = 'none';
@@ -776,10 +783,12 @@ B站视频字幕：
           }, 2000);
         } else if (currentState === 'reading' || currentState === 'responding' || currentState === 'uploading') {
           ds.abort(currentPromptType);
+          uploadLogPending = false;
           if (thinkEl) thinkEl.textContent = '';
           if (resultEl) resultEl.textContent = '';
         } else if (currentState === 'ready' || currentState === 'error') {
           autoScroll = true;
+          uploadLogPending = false;
           if (thinkEl) thinkEl.textContent = '';
           if (resultEl) resultEl.textContent = '';
           const s = window.BiViNote.state;
@@ -811,6 +820,7 @@ B站视频字幕：
                   ? `已选 ${total} 张截图，将发送前 100 张\n`
                   : `将随文档发送 ${total} 张截图\n`;
                 thinkEl.style.display = '';
+                uploadLogPending = true;
               }
               if (prepared.droppedCount > 0) {
                 showToast(`已选 ${total} 张截图，将发送前 100 张`);
