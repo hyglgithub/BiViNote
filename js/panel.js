@@ -820,6 +820,19 @@ B站视频字幕：
           const startBvid = s.bvid;
           let images = [];
           if (s.settings.deepseekSendImages && window.BiViNote.collage) {
+            const stats = window.BiViNote.collage.getStats?.();
+            const hasShots = (stats?.screenshotCount || 0) > 0;
+            const waiting = hasShots && window.BiViNote.collage.hasPendingRender?.() === true;
+            if (hasShots) {
+              // 点击后立刻给出反馈，不等待拼图渲染完成
+              if (promptEl) promptEl.style.display = 'none';
+              if (thinkEl) {
+                thinkEl.textContent = '';
+                thinkEl.style.display = '';
+              }
+              uploadLogPending = true;
+              appendUploadLog(waiting ? '正在等待拼图完成…' : '开始上传截图');
+            }
             actionBtn.disabled = true;
             actionBtn.textContent = '正在准备拼图…';
             try {
@@ -832,10 +845,16 @@ B站视频字幕：
               images = prepared.images;
               const total = prepared.screenshotCount + prepared.droppedCount;
               uploadLogPending = images.length > 0;
+              if (!images.length) {
+                if (thinkEl) thinkEl.textContent = '';
+              } else if (waiting) {
+                appendUploadLog('开始上传截图');
+              }
               if (prepared.droppedCount > 0) {
                 showToast(`已选 ${total} 张截图，将发送前 100 张`);
               }
             } catch (error) {
+              uploadLogPending = false;
               showToast(`准备截图失败：${error.message || error}`);
               updateUI('ready');
               return;

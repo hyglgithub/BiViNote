@@ -20,6 +20,7 @@
   const HARD_BYTES = 10 * 1024 * 1024;
   const bitmaps = new Map();
   let renderPromise = Promise.resolve();
+  let renderPending = 0;
 
   function ensureMeta(snap) {
     if (!snap.id) snap.id = 'shot-' + crypto.randomUUID();
@@ -100,7 +101,10 @@
     lastIds = nextIds;
     lastItems = new Map(capped.items.map(item => [item.id, item]));
     revision += 1;
-    renderPromise = renderDirty(revision);
+    renderPending += 1;
+    renderPromise = renderDirty(revision).finally(() => {
+      renderPending = Math.max(0, renderPending - 1);
+    });
     if (BN.panel?.refreshImageHint) BN.panel.refreshImageHint();
   }
 
@@ -252,6 +256,10 @@
     };
   }
 
+  function hasPendingRender() {
+    return !!timer || renderPending > 0 || sheets.some(sheet => sheet.dirty);
+  }
+
   function getSheets() {
     return sheets.map(sheet => ({
       id: sheet.id,
@@ -305,5 +313,5 @@
     bitmaps.clear();
   }
 
-  BN.collage = { notifyChanged, getStats, getSheets, getSheetsForSend, reset };
+  BN.collage = { notifyChanged, getStats, getSheets, getSheetsForSend, hasPendingRender, reset };
 })();
