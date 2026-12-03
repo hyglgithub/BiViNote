@@ -634,6 +634,11 @@ B站视频字幕：
       ds.onChunk(taskId, (chunk) => {
         if (taskId !== currentPromptType) return;
         if (chunk.type === 'think' && thinkEl) {
+          // 思考与上传记录不同时出现：第一段思考到达时清掉上传记录
+          if (uploadLogPending && chunk.text) {
+            thinkEl.textContent = '';
+            uploadLogPending = false;
+          }
           thinkEl.textContent += chunk.text;
           if (autoScroll) thinkEl.scrollTop = thinkEl.scrollHeight;
         } else if (chunk.type === 'response' && resultEl) {
@@ -719,13 +724,7 @@ B站视频字幕：
         if (thinkEl) thinkEl.style.display = '';
         if (resultEl) resultEl.style.display = 'none';
       } else if (dsState === 'reading') {
-        if (thinkEl) {
-          thinkEl.style.display = '';
-          if (uploadLogPending) {
-            thinkEl.textContent += '\n──────── 思考过程 ────────\n';
-            uploadLogPending = false;
-          }
-        }
+        if (thinkEl) thinkEl.style.display = '';
         if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
       } else if (dsState === 'responding' || dsState === 'done') {
         if (thinkEl) thinkEl.style.display = 'none';
