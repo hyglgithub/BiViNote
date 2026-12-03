@@ -20,7 +20,7 @@
       inThink: false,
       chatId: null,
       activeRequestId: null,
-      listeners: { chunk: [], state: [], done: [], error: [] },
+      listeners: { chunk: [], state: [], done: [], error: [], upload: [], uploadResult: [] },
     };
 
     // 恢复 chatId（统一用 chatId_${taskId} 格式，ds 保留兼容旧 key）
@@ -115,14 +115,15 @@
   }
 
   // 发送 markdown
-  function sendMarkdown(taskId, markdown, prompt) {
+  function sendMarkdown(taskId, markdown, prompt, options = {}) {
     const task = getTask(taskId);
-    if (task.state === 'reading' || task.state === 'responding') return;
+    if (task.state === 'reading' || task.state === 'responding' || task.state === 'uploading') return;
+    const images = Array.isArray(options.images) ? options.images : [];
 
     task.thinkText = '';
     task.responseText = '';
     task.inThink = false;
-    setState(task, 'reading');
+    setState(task, images.length ? 'uploading' : 'reading');
 
     const requestId = crypto.randomUUID();
     task.activeRequestId = requestId;
@@ -134,14 +135,15 @@
       chatId: task.chatId,
       requestId,
       taskId,
+      images,
     });
 
     setTimeout(() => {
-      if (task.state === 'reading' || task.state === 'responding') {
-        emit(task, 'error', '请求超时（120s）');
+      if (task.state === 'reading' || task.state === 'responding' || task.state === 'uploading') {
+        emit(task, 'error', '请求超时（180s）');
         setState(task, 'error');
       }
-    }, 120000);
+    }, images.length ? 180000 : 120000);
   }
 
   // 处理 chunk
@@ -254,6 +256,11 @@
       if (msg.requestId && msg.requestId !== task.activeRequestId) return;
       emit(task, 'error', msg.error);
       setState(task, 'error');
+    } else if (msg.type === 'ds-upload-progress') {
+      emit(task, 'upload', { current: msg.current, total: msg.total });
+    } else if (msg.type === 'ds-upload-result') {
+      emit(task, 'uploadResult', msg);
+      if (task.state === 'uploading') setState(task, 'reading');
     }
   });
 
@@ -275,5 +282,7 @@
     onStateChange: (taskId, fn) => getTask(taskId).listeners.state.push(fn),
     onDone: (taskId, fn) => getTask(taskId).listeners.done.push(fn),
     onError: (taskId, fn) => getTask(taskId).listeners.error.push(fn),
+    onUpload: (taskId, fn) => getTask(taskId).listeners.upload.push(fn),
+    onUploadResult: (taskId, fn) => getTask(taskId).listeners.uploadResult.push(fn),
   };
 })();

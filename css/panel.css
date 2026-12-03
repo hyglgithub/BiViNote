@@ -1421,3 +1421,10 @@
 .bn-prompt-textarea::-webkit-scrollbar-thumb:hover {
   background: var(--bn-text-sub);
 }
+
+.bn-doc-image-hint {
+  margin: 0 12px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--bn-text-sub, #999);
+}

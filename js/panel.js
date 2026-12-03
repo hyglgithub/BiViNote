@@ -16,6 +16,7 @@
   let tabs = [];
   let views = {};
   let refreshDocUI = null; // 文档整理页刷新函数
+  let refreshImageHint = () => {};
 
   const TAB_DEFS = [
     { id: 'subtitle', label: '字幕' },
@@ -276,6 +277,7 @@ B站视频字幕：
           <span id="bn-ds-status" class="bn-status bn-status-off"><span class="bn-dot bn-dot-red"></span>未登录</span>
         </div>
         <div class="bn-prompt-switcher" id="bn-prompt-switcher"></div>
+        <div id="bn-ds-image-hint" class="bn-doc-image-hint" style="display:none"></div>
         <div class="bn-doc-body">
           <pre id="bn-ds-prompt" class="bn-prompt-pre"></pre>
           <div id="bn-ds-think" class="bn-doc-think" style="display:none"></div>
@@ -525,6 +527,22 @@ B站视频字幕：
     let currentPromptType = 'summary';
     let autoScroll = true;
 
+    refreshImageHint = function () {
+      const hintEl = panelEl.querySelector('#bn-ds-image-hint');
+      if (!hintEl) return;
+      const s = window.BiViNote.state;
+      const stats = window.BiViNote.collage?.getStats?.();
+      const count = stats?.screenshotCount || 0;
+      if (s.settings.deepseekSendImages && count > 0) {
+        hintEl.textContent = count > 100
+          ? `已选 ${count} 张截图，将发送前 100 张`
+          : `将随文档发送 ${count} 张截图`;
+        hintEl.style.display = '';
+      } else {
+        hintEl.style.display = 'none';
+      }
+    };
+
     // 渲染提示词切换按钮
     function renderPromptSwitcher() {
       const switcherEl = panelEl.querySelector('#bn-prompt-switcher');
@@ -621,6 +639,26 @@ B站视频字幕：
           if (autoScroll) resultEl.scrollTop = resultEl.scrollHeight;
         }
       });
+
+      ds.onUpload(taskId, (progress) => {
+        if (taskId !== currentPromptType) return;
+        updateUI('uploading');
+        if (statusEl) {
+          statusEl.className = 'bn-status bn-status-warn';
+          statusEl.innerHTML = `<span class="bn-spinner"></span>上传中 ${progress.current}/${progress.total}`;
+        }
+      });
+
+      ds.onUploadResult(taskId, (result) => {
+        if (taskId !== currentPromptType) return;
+        if (result.failed?.length) {
+          const times = result.failed.flatMap(item => item.timestamps || []).join('、');
+          showToast(times ? `以下时间点截图未上传：${times}` : '部分截图上传失败');
+        }
+        if (result.uploaded === 0) {
+          showToast('截图上传失败，已改为仅发送文字整理');
+        }
+      });
     }
 
     // 绑定内置任务
@@ -633,6 +671,7 @@ B站视频字幕：
     // 渲染提示词切换按钮
     renderPromptSwitcher();
     updatePromptPreview();
+    refreshImageHint();
 
     // 「记笔记」按钮文案：结果已保存到 B站笔记 → 「查看笔记」，否则「记笔记」
     function syncNoteLabel() {
@@ -645,6 +684,7 @@ B站视频字幕：
       const stateMap = {
         'not_logged_in': { cls: 'bn-status-off', dot: 'bn-dot-red', text: '未登录', action: '打开 DeepSeek 登录' },
         'ready': { cls: 'bn-status-ok', dot: 'bn-dot-green', text: '已登录', action: '开始整理' },
+        'uploading': { cls: 'bn-status-warn', dot: 'bn-spinner', text: '上传中', action: '停止整理' },
         'reading': { cls: 'bn-status-warn', dot: 'bn-spinner', text: '读取中', action: '停止整理' },
         'responding': { cls: 'bn-status-warn', dot: 'bn-spinner', text: '整理中', action: '停止整理' },
         'done': { cls: 'bn-status-ok', dot: 'bn-dot-green', text: '已完成', action: null },
@@ -664,7 +704,7 @@ B站视频字幕：
         }
       }
 
-      if (dsState === 'reading' || dsState === 'responding' || dsState === 'done') {
+      if (dsState === 'reading' || dsState === 'responding' || dsState === 'uploading' || dsState === 'done') {
         if (promptEl) promptEl.style.display = 'none';
       } else {
         if (promptEl) promptEl.style.display = '';
@@ -711,7 +751,7 @@ B站视频字幕：
     }
 
     if (actionBtn) {
-      actionBtn.addEventListener('click', () => {
+      actionBtn.addEventListener('click', async () => {
         const task = ds.getTask(currentPromptType);
         const currentState = task.state;
         if (currentState === 'not_logged_in') {
@@ -723,7 +763,7 @@ B站视频字幕：
             const t = ds.getTask(currentPromptType);
             if (t.state === 'ready' || attempts >= 15) clearInterval(poll);
           }, 2000);
-        } else if (currentState === 'reading' || currentState === 'responding') {
+        } else if (currentState === 'reading' || currentState === 'responding' || currentState === 'uploading') {
           ds.abort(currentPromptType);
           if (thinkEl) thinkEl.textContent = '';
           if (resultEl) resultEl.textContent = '';
@@ -739,6 +779,31 @@ B站视频字幕：
             ? window.BiViNote.exportUtil.buildMarkdown(s, { forceTimestamps: true })
             : buildExportMarkdown();
 
+          const startBvid = s.bvid;
+          let images = [];
+          if (s.settings.deepseekSendImages && window.BiViNote.collage) {
+            actionBtn.disabled = true;
+            actionBtn.textContent = '正在准备拼图…';
+            try {
+              const prepared = await window.BiViNote.collage.getSheetsForSend();
+              if (s.bvid !== startBvid) {
+                showToast('视频已切换，已取消本次整理');
+                updateUI('ready');
+                return;
+              }
+              images = prepared.images;
+              if (prepared.droppedCount > 0) {
+                showToast(`已选 ${prepared.screenshotCount + prepared.droppedCount} 张截图，将发送前 100 张`);
+              }
+            } catch (error) {
+              showToast(`准备截图失败：${error.message || error}`);
+              updateUI('ready');
+              return;
+            } finally {
+              actionBtn.disabled = false;
+            }
+          }
+
           // 获取提示词（模型/思考/搜索统一走全局配置，见 options 页「模型设置」）
           let prompt;
           if (currentPromptType === 'clear') {
@@ -753,7 +818,7 @@ B站视频字幕：
             const custom = customPrompts.find(p => p.id === currentPromptType);
             prompt = custom ? custom.prompt : '';
           }
-          ds.sendMarkdown(currentPromptType, md, prompt);
+          ds.sendMarkdown(currentPromptType, md, prompt, { images });
         }
       });
     }
@@ -886,6 +951,7 @@ B站视频字幕：
         // 重新渲染提示词切换按钮
         renderPromptSwitcher();
         updatePromptPreview();
+        refreshImageHint();
       }
     });
   }
@@ -1536,6 +1602,7 @@ B站视频字幕：
     resetDocAuto,
     getPanelEl: () => panelEl,
     getScrollWrap: () => panelEl?.querySelector('.bn-scroll'),
+    refreshImageHint: () => refreshImageHint(),
     loadSettingsToUI
   };
 })();
