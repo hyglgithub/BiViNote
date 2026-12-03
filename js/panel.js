@@ -277,7 +277,6 @@ B站视频字幕：
           <span id="bn-ds-status" class="bn-status bn-status-off"><span class="bn-dot bn-dot-red"></span>未登录</span>
         </div>
         <div class="bn-prompt-switcher" id="bn-prompt-switcher"></div>
-        <div id="bn-ds-image-hint" class="bn-doc-image-hint" style="display:none"></div>
         <div class="bn-doc-body">
           <pre id="bn-ds-prompt" class="bn-prompt-pre"></pre>
           <div id="bn-ds-think" class="bn-doc-think" style="display:none"></div>
@@ -285,6 +284,7 @@ B站视频字幕：
         </div>
         <div class="bn-doc-actions">
           <button id="bn-ds-action" class="bn-btn-primary">打开 DeepSeek 登录</button>
+          <div id="bn-ds-image-hint" class="bn-doc-image-hint" style="display:none"></div>
           <button id="bn-ds-comment" class="bn-btn-primary" style="display:none">发评论</button>
           <button id="bn-ds-note" class="bn-btn-primary" style="display:none">记笔记</button>
           <button id="bn-ds-download" style="display:none">下载</button>
@@ -790,6 +790,8 @@ B站视频字幕：
           uploadLogPending = false;
           if (thinkEl) thinkEl.textContent = '';
           if (resultEl) resultEl.textContent = '';
+          const hintEl = panelEl.querySelector('#bn-ds-image-hint');
+          if (hintEl) hintEl.style.display = 'none';
           const s = window.BiViNote.state;
           savedScreenshots[currentPromptType] = s.screenshots ? new Map(s.screenshots) : null;
           organizeBvid[currentPromptType] = s.bvid;
@@ -814,13 +816,7 @@ B站视频字幕：
               }
               images = prepared.images;
               const total = prepared.screenshotCount + prepared.droppedCount;
-              if (images.length && thinkEl) {
-                thinkEl.textContent = total > 100
-                  ? `已选 ${total} 张截图，将发送前 100 张\n`
-                  : `将随文档发送 ${total} 张截图\n`;
-                thinkEl.style.display = '';
-                uploadLogPending = true;
-              }
+              uploadLogPending = images.length > 0;
               if (prepared.droppedCount > 0) {
                 showToast(`已选 ${total} 张截图，将发送前 100 张`);
               }

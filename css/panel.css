@@ -1423,7 +1423,8 @@
 }
 
 .bn-doc-image-hint {
-  margin: 0 12px 8px;
+  margin: 0 0 0 4px;
+  align-self: center;
   font-size: 12px;
   line-height: 1.4;
   color: var(--bn-text-sub, #999);
