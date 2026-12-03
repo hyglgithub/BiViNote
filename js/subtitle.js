@@ -654,7 +654,18 @@
         currentUrl = URL.createObjectURL(newBlob);
         currentBlob = newBlob;
         imgEl.src = currentUrl;
-        s.screenshots.set(index, { blob: currentBlob, url: currentUrl });
+        const old = s.screenshots.get(index);
+        s.screenshots.set(index, {
+          id: old?.id || ('shot-' + crypto.randomUUID()),
+          createdAt: old?.createdAt || (s.nextScreenshotSeq ? s.nextScreenshotSeq() : Date.now()),
+          blob: currentBlob,
+          url: currentUrl,
+          timeCode: window.BiViNote.capture.formatTimeCode(video.currentTime),
+          timeSeconds: video.currentTime,
+          width: video.videoWidth,
+          height: video.videoHeight,
+        });
+        window.BiViNote.collage?.notifyChanged();
       } finally {
         frameActionBusy = false;
       }

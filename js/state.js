@@ -29,6 +29,9 @@ window.BiViNote.state = {
   // 截图 Map<subtitleIndex, {blob, url}>
   screenshots: new Map(),
 
+  // 截图创建序号（同一时间点的排序兜底）
+  screenshotSeq: 0,
+
   // UI 状态
   panelVisible: false,
   activeTab: 'subtitle',
@@ -83,4 +86,11 @@ window.BiViNote.state.reset = function () {
     if (val.url) URL.revokeObjectURL(val.url);
   }
   s.screenshots.clear();
+  if (window.BiViNote.collage?.reset) window.BiViNote.collage.reset();
+};
+
+window.BiViNote.state.nextScreenshotSeq = function () {
+  const s = window.BiViNote.state;
+  s.screenshotSeq = (s.screenshotSeq || 0) + 1;
+  return s.screenshotSeq;
 };

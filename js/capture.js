@@ -107,7 +107,18 @@
       const old = s.screenshots.get(subtitleIndex);
       if (old?.url) URL.revokeObjectURL(old.url);
 
-      s.screenshots.set(subtitleIndex, { blob, url, timeCode, timeSeconds });
+      const snap = {
+        id: 'shot-' + crypto.randomUUID(),
+        createdAt: s.nextScreenshotSeq ? s.nextScreenshotSeq() : Date.now(),
+        blob,
+        url,
+        timeCode,
+        timeSeconds,
+        width: video.videoWidth,
+        height: video.videoHeight,
+      };
+      s.screenshots.set(subtitleIndex, snap);
+      window.BiViNote.collage?.notifyChanged();
 
       // 重新渲染字幕列表
       window.BiViNote.subtitle.renderSubtitleList();
@@ -147,7 +158,18 @@
       const key = -chapterIndex - 1;
       const old = s.screenshots.get(key);
       if (old?.url) URL.revokeObjectURL(old.url);
-      s.screenshots.set(key, { blob, url, timeCode: formatTimeCode(item.from), timeSeconds: item.from });
+      const snap = {
+        id: 'shot-' + crypto.randomUUID(),
+        createdAt: s.nextScreenshotSeq ? s.nextScreenshotSeq() : Date.now(),
+        blob,
+        url,
+        timeCode: formatTimeCode(item.from),
+        timeSeconds: item.from,
+        width: video.videoWidth,
+        height: video.videoHeight,
+      };
+      s.screenshots.set(key, snap);
+      window.BiViNote.collage?.notifyChanged();
 
       if (!wasPaused) video.play().catch(() => {});
       window.BiViNote.chapter.render();
@@ -167,6 +189,7 @@
     const old = s.screenshots.get(subtitleIndex);
     if (old?.url) URL.revokeObjectURL(old.url);
     s.screenshots.delete(subtitleIndex);
+    window.BiViNote.collage?.notifyChanged();
     window.BiViNote.subtitle.renderSubtitleList();
     window.BiViNote.panel.renderDoc();
     window.BiViNote.panel.showToast('已取消截图');
