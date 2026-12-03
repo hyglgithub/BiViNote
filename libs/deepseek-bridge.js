@@ -22,6 +22,9 @@ if (!window.__dsBridgeInjected) {
     if (msg.type === 'DEEPSEEK_CHUNK' || msg.type === 'DEEPSEEK_DONE' || msg.type === 'DEEPSEEK_ERROR') {
       safeSendMessage(msg);
     }
+    if (msg.type === 'DEEPSEEK_UPLOAD_PROGRESS' || msg.type === 'DEEPSEEK_UPLOAD_RESULT') {
+      safeSendMessage(msg);
+    }
   });
 
   // background → MAIN world
@@ -33,6 +36,10 @@ if (!window.__dsBridgeInjected) {
       }
       if (msg.type === 'ds-abort-stop') {
         window.postMessage({ type: 'DEEPSEEK_ABORT', chatId: msg.chatId, messageId: msg.messageId }, window.location.origin);
+        sendResponse({ ok: true });
+      }
+      if (msg.type === 'ds-cancel') {
+        window.postMessage({ type: 'DEEPSEEK_CANCEL', requestId: msg.requestId }, window.location.origin);
         sendResponse({ ok: true });
       }
       return true;

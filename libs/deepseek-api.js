@@ -8,6 +8,8 @@
   if (window.__deepseekApiInjected) return;
   window.__deepseekApiInjected = true;
 
+  const cancelledRequests = new Set();
+
   // ========== 工具函数 ==========
 
   // 从 localStorage 获取认证 Token
@@ -138,7 +140,143 @@
 
   // ========== 核心：发送消息并流式接收回复 ==========
 
-  async function sendDeepSeekMessage(prompt, chatId, requestId, modelConfig) {
+  function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function getUploadPow(challengeHeaders, targetPath) {
+    const res = await fetchWithTimeout('https://chat.deepseek.com/api/v0/chat/create_pow_challenge', {
+      method: 'POST',
+      headers: challengeHeaders,
+      credentials: 'include',
+      body: JSON.stringify({ target_path: targetPath }),
+    }, 15000);
+    if (!res.ok) throw new Error(`获取上传 PoW 失败: HTTP ${res.status}`);
+    const json = await res.json();
+    const challenge = json?.data?.biz_data?.challenge;
+    if (!challenge) throw new Error('上传 PoW 挑战格式异常');
+    let answer;
+    if (challenge.algorithm === 'sha256') {
+      answer = await solvePowSha256(challenge.salt, challenge.challenge, challenge.difficulty);
+    } else if (challenge.algorithm === 'DeepSeekHashV1') {
+      if (typeof window.solvePowDeepSeekHashV1 !== 'function') {
+        throw new Error('WASM 求解器未加载，请刷新页面后重试');
+      }
+      answer = await window.solvePowDeepSeekHashV1(challenge);
+    } else {
+      throw new Error(`不支持的上传 PoW 算法: ${challenge.algorithm}`);
+    }
+    if (!isFinite(answer) || answer < 0) throw new Error('上传 PoW 求解失败');
+    return btoa(JSON.stringify({ ...challenge, answer, target_path: targetPath }));
+  }
+
+  async function pollUploadedFile(fileId, headers, requestId) {
+    for (let i = 0; i < 60; i++) {
+      if (cancelledRequests.has(requestId)) throw new Error('已取消');
+      await delay(500);
+      const res = await fetch(
+        `https://chat.deepseek.com/api/v0/file/fetch_files?file_ids=${encodeURIComponent(fileId)}`,
+        { headers, credentials: 'include' }
+      );
+      if (!res.ok) continue;
+      const json = await res.json();
+      const file = json?.data?.biz_data?.files?.[0];
+      if (!file) continue;
+      if (file.status === 'SUCCESS') {
+        if (file.audit_result === 'pass') return fileId;
+        throw new Error(`文件审核未通过（${file.audit_result || 'unknown'}）`);
+      }
+      if (file.status === 'FAILED' || file.error_code) {
+        throw new Error(file.error_code || '文件解析失败');
+      }
+    }
+    throw new Error('文件解析超时');
+  }
+
+  async function uploadSheet(image, headers, thinkingEnabled, requestId) {
+    if (cancelledRequests.has(requestId)) throw new Error('已取消');
+    const blob = await (await fetch(image.dataUrl)).blob();
+    const pow = await getUploadPow(headers, '/api/v0/file/upload_file');
+    const form = new FormData();
+    form.append('file', blob, image.fileName || 'bivinote-sheet.webp');
+    const uploadHeaders = {
+      ...headers,
+      'x-client-bundle-id': 'com.deepseek.chat',
+      'x-ds-pow-response': pow,
+      'x-file-size': String(blob.size),
+      'x-model-type': 'default',
+      'x-thinking-enabled': thinkingEnabled ? '1' : '0',
+    };
+    delete uploadHeaders['Content-Type'];
+    const res = await fetchWithTimeout('https://chat.deepseek.com/api/v0/file/upload_file', {
+      method: 'POST',
+      headers: uploadHeaders,
+      credentials: 'include',
+      body: form,
+    }, 60000);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+    }
+    const json = await res.json();
+    const fileId = json?.data?.biz_data?.id;
+    if (!fileId) throw new Error('上传成功但未返回 file id');
+    return pollUploadedFile(fileId, headers, requestId);
+  }
+
+  async function uploadSheets(images, headers, thinkingEnabled, requestId) {
+    const uploaded = [];
+    const failed = [];
+    let nextIndex = 0;
+    const workerCount = Math.min(2, images.length);
+    async function worker() {
+      for (;;) {
+        const index = nextIndex++;
+        if (index >= images.length) return;
+        if (cancelledRequests.has(requestId)) return;
+        try {
+          const fileId = await uploadSheet(images[index], headers, thinkingEnabled, requestId);
+          uploaded.push({ index, fileId });
+        } catch (error) {
+          failed.push({
+            index,
+            timestamps: images[index].timestamps || [],
+            reason: String(error.message || error),
+          });
+        }
+        postToExtension('DEEPSEEK_UPLOAD_PROGRESS', {
+          requestId,
+          current: uploaded.length + failed.length,
+          total: images.length,
+        });
+      }
+    }
+    await Promise.all(Array.from({ length: workerCount }, worker));
+    return { uploaded, failed };
+  }
+
+  function buildAttachmentNote(images, uploaded, failed) {
+    if (!images.length) return '';
+    const uploadedIndexes = uploaded.map(item => item.index).sort((a, b) => a - b);
+    if (!uploadedIndexes.length) {
+      return '【截图附件】本次截图上传失败，未附带图片；请仅根据文字内容整理。';
+    }
+    const lines = [
+      '【截图附件】',
+      `本次附带 ${uploadedIndexes.length} 张拼图；每格顶部标注了对应视频时间点（MM:SS 或 HH:MM:SS），按从左到右、从上到下排列。`,
+    ];
+    for (const index of uploadedIndexes) {
+      lines.push(`拼图 ${index + 1}：${(images[index].timestamps || []).join('、')}`);
+    }
+    lines.push('文档中的 `![截图](assets/MMSS.png)` 指代对应时间点的截图。');
+    if (failed.length) {
+      const missing = failed.flatMap(item => item.timestamps || []).join('、');
+      if (missing) lines.push(`未上传成功的时间点：${missing}`);
+    }
+    return lines.join('\n');
+  }
+
+  async function sendDeepSeekMessage(prompt, chatId, requestId, modelConfig, images) {
     try {
     const origin = window.location.origin;
 
@@ -163,6 +301,20 @@
       "x-client-version": clientVersion,
       Authorization: `Bearer ${token}`,
     };
+
+    const cfg = modelConfig || {};
+    const thinkingEnabled = cfg.thinkingEnabled !== false;
+    const sheets = Array.isArray(images) ? images : [];
+    let uploadResult = { uploaded: [], failed: [] };
+    if (sheets.length) {
+      uploadResult = await uploadSheets(sheets, headers, thinkingEnabled, requestId);
+      postToExtension('DEEPSEEK_UPLOAD_RESULT', {
+        requestId,
+        uploaded: uploadResult.uploaded.length,
+        failed: uploadResult.failed,
+      });
+      if (cancelledRequests.has(requestId)) return;
+    }
 
     // 2. 创建会话（如果没有 chatId）
     let sessionId = chatId;
@@ -294,12 +446,14 @@
       })
     );
 
+    const refFileIds = uploadResult.uploaded.map(item => item.fileId);
+    const note = buildAttachmentNote(sheets, uploadResult.uploaded, uploadResult.failed);
+    const finalPrompt = note ? `${prompt}\n\n${note}` : prompt;
+
     let response;
     try {
-      const cfg = modelConfig || {};
       // DeepSeek 服务端自动选择模型，model_type 固定发 default（首条语义）。
       const searchEnabled = cfg.searchEnabled === true;
-      const thinkingEnabled = cfg.thinkingEnabled !== false; // 默认 true
       response = await fetchWithTimeout("https://chat.deepseek.com/api/v0/chat/completion", {
         method: "POST",
         headers: { ...headers, "x-ds-pow-response": powResponse },
@@ -308,8 +462,8 @@
           chat_session_id: sessionId,
           parent_message_id: null,
           model_type: "default",
-          prompt,
-          ref_file_ids: [],
+          prompt: finalPrompt,
+          ref_file_ids: refFileIds,
           thinking_enabled: thinkingEnabled,
           search_enabled: searchEnabled,
           preempt: false,
@@ -462,8 +616,16 @@
     if (!msg) return;
 
     if (msg.type === "DEEPSEEK_SEND") {
-      const { prompt, chatId, requestId, searchEnabled, thinkingEnabled } = msg;
-      sendDeepSeekMessage(prompt, chatId, requestId || crypto.randomUUID(), { searchEnabled, thinkingEnabled });
+      const { prompt, chatId, requestId, searchEnabled, thinkingEnabled, images } = msg;
+      sendDeepSeekMessage(
+        prompt,
+        chatId,
+        requestId || crypto.randomUUID(),
+        { searchEnabled, thinkingEnabled },
+        Array.isArray(images) ? images : []
+      );
+    } else if (msg.type === "DEEPSEEK_CANCEL") {
+      if (msg.requestId) cancelledRequests.add(msg.requestId);
     } else if (msg.type === "DEEPSEEK_ABORT") {
       stopStream(msg.chatId, msg.messageId);
     }

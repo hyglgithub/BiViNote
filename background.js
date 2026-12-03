@@ -120,6 +120,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'ds-abort') {
     const abortRid = message.requestId;
+    chrome.tabs.query({ url: '*://chat.deepseek.com/*' }, (tabs) => {
+      if (tabs[0]?.id) {
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'ds-cancel', requestId: abortRid }).catch(() => {});
+      }
+    });
     // 只终止指定请求的处理器，不影响其他并行任务
     if (abortRid && dsSseProcessors[abortRid]) {
       const processor = dsSseProcessors[abortRid];
@@ -159,7 +164,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'ds-send') {
     const requestId = message.requestId || crypto.randomUUID();
-    dsHandleSend(message.markdown, message.prompt, requestId, message.taskId || 'clear');
+    dsHandleSend(
+      message.markdown,
+      message.prompt,
+      requestId,
+      message.taskId || 'clear',
+      Array.isArray(message.images) ? message.images : []
+    );
     sendResponse({ ok: true, requestId });
     return true;
   }
@@ -254,6 +265,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'DEEPSEEK_ERROR') {
     delete dsSseProcessors[message.requestId];
     dsSendToBilibiliTab({ type: 'ds-error', error: message.error, requestId: message.requestId });
+    return false;
+  }
+
+  if (message.type === 'DEEPSEEK_UPLOAD_PROGRESS') {
+    dsSendToBilibiliTab({
+      type: 'ds-upload-progress',
+      requestId: message.requestId,
+      current: message.current,
+      total: message.total,
+    });
+    return false;
+  }
+
+  if (message.type === 'DEEPSEEK_UPLOAD_RESULT') {
+    dsSendToBilibiliTab({
+      type: 'ds-upload-result',
+      requestId: message.requestId,
+      uploaded: message.uploaded,
+      failed: message.failed || [],
+    });
     return false;
   }
 
@@ -692,12 +723,13 @@ async function dsResolveModelConfig() {
       const s = (result && result.bivinote_settings) || {};
       const searchEnabled = s.deepseekSearch === true;
       const thinkingEnabled = s.deepseekThinking !== false; // 默认 true
-      resolve({ searchEnabled, thinkingEnabled });
+      const sendImages = s.deepseekSendImages === true;
+      resolve({ searchEnabled, thinkingEnabled, sendImages });
     });
   });
 }
 
-async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear') {
+async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear', images = []) {
   // 不清空 dsSseProcessors，保留运行中任务的处理器状态（如 inThink）
   dsRequestIdToTaskId[requestId] = taskId;
 
@@ -735,11 +767,14 @@ async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear') {
     modelConfig = { searchEnabled: false, thinkingEnabled: true };
   }
 
+  const safeImages = modelConfig.sendImages ? images : [];
+
   chrome.tabs.sendMessage(tab.id, {
     type: 'ds-inject-request',
     payload: { prompt: fullPrompt, chatId, requestId, taskId,
                searchEnabled: modelConfig.searchEnabled,
-               thinkingEnabled: modelConfig.thinkingEnabled }
+               thinkingEnabled: modelConfig.thinkingEnabled,
+               images: safeImages }
   }).catch((e) => {
     if (String(e).includes('Receiving end does not exist')) {
       dsInjectedTabs.delete(tab.id);
@@ -748,7 +783,8 @@ async function dsHandleSend(markdown, prompt, requestId, taskId = 'clear') {
           type: 'ds-inject-request',
           payload: { prompt: fullPrompt, chatId, requestId, taskId,
                      searchEnabled: modelConfig.searchEnabled,
-                     thinkingEnabled: modelConfig.thinkingEnabled }
+                     thinkingEnabled: modelConfig.thinkingEnabled,
+                     images: safeImages }
         });
       });
     } else {
