@@ -42,3 +42,62 @@ test('buildSheets 17 张切成 8/8/1', () => {
   assert.deepEqual(sheets.map(s => s.length), [8, 8, 1]);
   assert.deepEqual(sheets[0], ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7']);
 });
+
+function mapOf(items) {
+  return Object.fromEntries(items.map(item => [item.id, item]));
+}
+
+test('中间插入且后面有多张拼图：推挤到末尾并新增一张', () => {
+  const items = makeItems(24);
+  let sheets = core.buildSheets(items);
+  const newItem = { id: 'x', timeSeconds: 35, createdAt: 1000 };
+  items.push(newItem);
+  sheets = core.insertItem(sheets, newItem, mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [8, 8, 8, 1]);
+  assert.ok(sheets[0].includes('x'));
+  assert.equal(sheets[3][0], 's23');
+});
+
+test('中间插入且后面只有一张拼图：尾部重拼为均匀的 6/6/5', () => {
+  const items = makeItems(16);
+  let sheets = core.buildSheets(items);
+  const newItem = { id: 'x', timeSeconds: 35, createdAt: 1000 };
+  items.push(newItem);
+  sheets = core.insertItem(sheets, newItem, mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [6, 6, 5]);
+});
+
+test('插入到最后一张且已满：重拼最后一张，避免 8/1', () => {
+  const items = makeItems(16);
+  let sheets = core.buildSheets(items);
+  const newItem = { id: 'x', timeSeconds: 200, createdAt: 1000 };
+  items.push(newItem);
+  sheets = core.insertItem(sheets, newItem, mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [8, 5, 4]);
+});
+
+test('删除且后面有多张拼图：当前留空，后面完全不动', () => {
+  const items = makeItems(24);
+  const sheets = core.removeItem(core.buildSheets(items), 's3', mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [7, 8, 8]);
+  assert.deepEqual(sheets[1], ['s8', 's9', 's10', 's11', 's12', 's13', 's14', 's15']);
+});
+
+test('删除且后面只有一张拼图：当前和后面重拼', () => {
+  const items = makeItems(16);
+  const sheets = core.removeItem(core.buildSheets(items), 's3', mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [8, 7]);
+});
+
+test('删除唯一一张拼图的最后一张：移除空拼图', () => {
+  const items = makeItems(3);
+  const sheets = core.removeItem(core.buildSheets(items), 's0', mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [2]);
+});
+
+test('normalizeSheets 超过 15 张时全量重拼', () => {
+  const items = makeItems(16);
+  const many = items.map(item => [item.id]);
+  const sheets = core.normalizeSheets(many, mapOf(items));
+  assert.deepEqual(sheets.map(s => s.length), [8, 8]);
+});

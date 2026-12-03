@@ -63,6 +63,125 @@
     return sheets;
   }
 
+  function compareIds(a, b, itemsById) {
+    const A = itemsById[a];
+    const B = itemsById[b];
+    if (!A || !B) return 0;
+    return (A.timeSeconds || 0) - (B.timeSeconds || 0) ||
+      (A.createdAt || 0) - (B.createdAt || 0) ||
+      String(a).localeCompare(String(b));
+  }
+
+  function compareItemToId(item, id, itemsById) {
+    const B = itemsById[id];
+    if (!B) return 0;
+    return (item.timeSeconds || 0) - (B.timeSeconds || 0) ||
+      (item.createdAt || 0) - (B.createdAt || 0) ||
+      String(item.id).localeCompare(String(id));
+  }
+
+  function rebalance(ids, size = CELLS_PER_SHEET) {
+    if (!ids.length) return [];
+    const count = Math.ceil(ids.length / size);
+    const base = Math.floor(ids.length / count);
+    const rem = ids.length % count;
+    const result = [];
+    let cursor = 0;
+    for (let i = 0; i < count; i++) {
+      const len = base + (i < rem ? 1 : 0);
+      result.push(ids.slice(cursor, cursor + len));
+      cursor += len;
+    }
+    return result;
+  }
+
+  function normalizeSheets(sheets, itemsById) {
+    if (sheets.length <= MAX_SHEETS) return sheets;
+    const all = sheets.flat();
+    all.sort((a, b) => compareIds(a, b, itemsById));
+    return rebalance(all);
+  }
+
+  function findInsertSheet(sheets, item, itemsById) {
+    for (let i = 0; i < sheets.length; i++) {
+      for (const id of sheets[i]) {
+        if (compareItemToId(item, id, itemsById) < 0) return i;
+      }
+    }
+    return sheets.length - 1;
+  }
+
+  function insertItem(sheets, item, itemsById) {
+    if (!sheets.length) return [[item.id]];
+    const next = sheets.map(sheet => sheet.slice());
+    const affected = findInsertSheet(next, item, itemsById);
+    const target = next[affected];
+    let pos = target.length;
+    for (let i = 0; i < target.length; i++) {
+      if (compareItemToId(item, target[i], itemsById) < 0) {
+        pos = i;
+        break;
+      }
+    }
+    target.splice(pos, 0, item.id);
+    if (target.length <= CELLS_PER_SHEET) return normalizeSheets(next, itemsById);
+
+    let overflow = target.pop();
+    let index = affected;
+    for (;;) {
+      index += 1;
+      if (index < next.length) {
+        next[index].unshift(overflow);
+        if (next[index].length <= CELLS_PER_SHEET) {
+          return normalizeSheets(next, itemsById);
+        }
+        overflow = next[index].pop();
+        continue;
+      }
+
+      const afterCount = next.length - 1 - affected;
+      if (afterCount >= 2) {
+        next.push([overflow]);
+        return normalizeSheets(next, itemsById);
+      }
+
+      const tail = [];
+      for (let i = affected; i < next.length; i++) tail.push(...next[i]);
+      tail.push(overflow);
+      tail.sort((a, b) => compareIds(a, b, itemsById));
+      next.splice(affected, next.length - affected, ...rebalance(tail));
+      return normalizeSheets(next, itemsById);
+    }
+  }
+
+  function removeItem(sheets, id, itemsById) {
+    const next = sheets.map(sheet => sheet.slice());
+    let index = -1;
+    for (let i = 0; i < next.length; i++) {
+      const pos = next[i].indexOf(id);
+      if (pos >= 0) {
+        index = i;
+        next[i].splice(pos, 1);
+        break;
+      }
+    }
+    if (index < 0) return next;
+    if (next[index].length === 0) {
+      next.splice(index, 1);
+      return normalizeSheets(next, itemsById);
+    }
+
+    const afterCount = next.length - 1 - index;
+    if (afterCount === 0) return next;
+    if (afterCount === 1) {
+      const tail = [...next[index], ...next[index + 1]];
+      tail.sort((a, b) => compareIds(a, b, itemsById));
+      next.splice(index, 2, ...rebalance(tail));
+      return normalizeSheets(next, itemsById);
+    }
+    return next;
+  }
+
   return {
     MAX_SCREENSHOTS,
     MAX_SHEETS,
@@ -72,5 +191,9 @@
     formatTime,
     capScreenshots,
     buildSheets,
+    rebalance,
+    normalizeSheets,
+    insertItem,
+    removeItem,
   };
 });
