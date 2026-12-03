@@ -133,19 +133,19 @@
     let cellW = 2048;
     for (let pass = 0; pass < 4; pass++) {
       const cellH = cellW / ratio;
-      const headerH = Math.max(28, Math.round(cellW * 0.035));
+      const headerH = Math.max(40, Math.round(cellW * 0.055));
       const sheetW = MARGIN * 2 + cols * cellW + (cols - 1) * GAP;
       const sheetH = MARGIN * 2 + rows * (cellH + headerH) + (rows - 1) * GAP;
       const scale = Math.min(1, MAX_EDGE / sheetW, MAX_EDGE / sheetH);
       cellW = Math.floor(cellW * scale);
     }
     const cellH = Math.round(cellW / ratio);
-    const headerH = Math.max(28, Math.round(cellW * 0.035));
+    const headerH = Math.max(40, Math.round(cellW * 0.055));
     return {
       cellW,
       cellH,
       headerH,
-      font: Math.max(16, Math.round(headerH * 0.55)),
+      font: Math.max(22, Math.round(headerH * 0.62)),
       pad: Math.max(8, Math.round(cellW * 0.02)),
       sheetW: MARGIN * 2 + cols * cellW + (cols - 1) * GAP,
       sheetH: MARGIN * 2 + rows * (cellH + headerH) + (rows - 1) * GAP,

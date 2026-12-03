@@ -643,10 +643,10 @@ B站视频字幕：
 
       ds.onUpload(taskId, (progress) => {
         if (taskId !== currentPromptType) return;
-        updateUI('uploading');
-        if (statusEl) {
-          statusEl.className = 'bn-status bn-status-warn';
-          statusEl.innerHTML = `<span class="bn-spinner"></span>上传中 ${progress.current}/${progress.total}`;
+        // 进度追加到文本框，状态栏只保留「上传中」
+        if (thinkEl) {
+          thinkEl.textContent += `上传中 ${progress.current}/${progress.total}\n`;
+          if (autoScroll) thinkEl.scrollTop = thinkEl.scrollHeight;
         }
       });
 
@@ -713,12 +713,22 @@ B站视频字幕：
         if (resultEl) resultEl.style.display = 'none';
       }
 
-      if (dsState === 'reading') {
-        if (thinkEl) { thinkEl.style.display = ''; thinkEl.textContent = ''; }
+      if (dsState === 'uploading') {
+        // 上传期间保持文本框可见，展示「将随文档发送…」与上传进度
+        if (thinkEl) thinkEl.style.display = '';
+        if (resultEl) resultEl.style.display = 'none';
+      } else if (dsState === 'reading') {
+        if (thinkEl) thinkEl.style.display = '';
         if (resultEl) { resultEl.style.display = 'none'; resultEl.textContent = ''; }
       } else if (dsState === 'responding' || dsState === 'done') {
         if (thinkEl) thinkEl.style.display = 'none';
         if (resultEl) resultEl.style.display = '';
+      }
+
+      const hintEl = panelEl.querySelector('#bn-ds-image-hint');
+      if (hintEl) {
+        if (dsState === 'ready' || dsState === 'error') refreshImageHint();
+        else hintEl.style.display = 'none';
       }
 
       if (dsState === 'done') {
@@ -770,6 +780,8 @@ B站视频字幕：
           if (resultEl) resultEl.textContent = '';
         } else if (currentState === 'ready' || currentState === 'error') {
           autoScroll = true;
+          if (thinkEl) thinkEl.textContent = '';
+          if (resultEl) resultEl.textContent = '';
           const s = window.BiViNote.state;
           savedScreenshots[currentPromptType] = s.screenshots ? new Map(s.screenshots) : null;
           organizeBvid[currentPromptType] = s.bvid;
@@ -793,8 +805,15 @@ B站视频字幕：
                 return;
               }
               images = prepared.images;
+              const total = prepared.screenshotCount + prepared.droppedCount;
+              if (images.length && thinkEl) {
+                thinkEl.textContent = total > 100
+                  ? `已选 ${total} 张截图，将发送前 100 张\n`
+                  : `将随文档发送 ${total} 张截图\n`;
+                thinkEl.style.display = '';
+              }
               if (prepared.droppedCount > 0) {
-                showToast(`已选 ${prepared.screenshotCount + prepared.droppedCount} 张截图，将发送前 100 张`);
+                showToast(`已选 ${total} 张截图，将发送前 100 张`);
               }
             } catch (error) {
               showToast(`准备截图失败：${error.message || error}`);
