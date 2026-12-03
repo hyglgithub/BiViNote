@@ -528,6 +528,13 @@ B站视频字幕：
     let autoScroll = true;
     let uploadLogPending = false;
 
+    function appendUploadLog(text) {
+      if (!thinkEl || !text) return;
+      thinkEl.textContent += text + '\n';
+      thinkEl.style.display = '';
+      if (autoScroll) thinkEl.scrollTop = thinkEl.scrollHeight;
+    }
+
     refreshImageHint = function () {
       const hintEl = panelEl.querySelector('#bn-ds-image-hint');
       if (!hintEl) return;
@@ -650,21 +657,27 @@ B站视频字幕：
       ds.onUpload(taskId, (progress) => {
         if (taskId !== currentPromptType) return;
         // 进度追加到文本框，状态栏只保留「上传中」
-        if (thinkEl) {
-          thinkEl.textContent += `上传中 ${progress.current}/${progress.total}\n`;
-          if (autoScroll) thinkEl.scrollTop = thinkEl.scrollHeight;
-        }
+        appendUploadLog(`上传中 ${progress.current}/${progress.total}`);
       });
 
       ds.onUploadResult(taskId, (result) => {
         if (taskId !== currentPromptType) return;
         if (result.failed?.length) {
           const times = result.failed.flatMap(item => item.timestamps || []).join('、');
-          showToast(times ? `以下时间点截图未上传：${times}` : '部分截图上传失败');
+          const text = times ? `以下时间点截图未上传：${times}` : '部分截图上传失败';
+          appendUploadLog(text);
+          showToast(text);
         }
         if (result.uploaded === 0) {
-          showToast('截图上传失败，已改为仅发送文字整理');
+          const text = '截图上传失败，已改为仅发送文字整理';
+          appendUploadLog(text);
+          showToast(text);
         }
+      });
+
+      ds.onError(taskId, (error) => {
+        if (taskId !== currentPromptType) return;
+        appendUploadLog(`错误：${error}`);
       });
     }
 
@@ -715,7 +728,9 @@ B站视频字幕：
         if (promptEl) promptEl.style.display = 'none';
       } else {
         if (promptEl) promptEl.style.display = '';
-        if (thinkEl) thinkEl.style.display = 'none';
+        if (thinkEl) {
+          thinkEl.style.display = (dsState === 'error' && thinkEl.textContent) ? '' : 'none';
+        }
         if (resultEl) resultEl.style.display = 'none';
       }
 
