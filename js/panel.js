@@ -657,7 +657,7 @@ B站视频字幕：
       ds.onUpload(taskId, (progress) => {
         if (taskId !== currentPromptType) return;
         // 进度追加到文本框，状态栏只保留「上传中」
-        appendUploadLog(`上传中 ${progress.current}/${progress.total}`);
+        appendUploadLog(`截图上传中 ${progress.current}/${progress.total}`);
       });
 
       ds.onUploadResult(taskId, (result) => {
