@@ -1057,8 +1057,12 @@ B站视频字幕：
       const taskIds = ['clear', 'summary', 'bili'].concat(customPrompts.map((p) => p && p.id).filter(Boolean));
       taskIds.forEach((id) => {
         const st = ds.getState(id);
-        if (st === 'reading' || st === 'responding') ds.abort(id);
-        else if (st === 'done' || st === 'error') ds.clear(id);
+        if (st === 'reading' || st === 'responding' || st === 'uploading') {
+          if (st === 'uploading') showToast('视频已切换，已取消本次整理');
+          ds.abort(id);
+        } else if (st === 'done' || st === 'error') {
+          ds.clear(id);
+        }
       });
     }
     const thinkEl = panelEl?.querySelector('#bn-ds-think');
