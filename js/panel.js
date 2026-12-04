@@ -108,13 +108,8 @@
 
     panelEl.appendChild(mainWrapEl);
 
-    // 注入到 #danmukuBox 作为第一个子节点
-    const danmukuBox = document.getElementById('danmukuBox');
-    if (danmukuBox) {
-      danmukuBox.insertBefore(panelEl, danmukuBox.firstChild);
-    } else {
-      document.body.appendChild(panelEl);
-    }
+    // 注入到 #danmukuBox 作为第一个子节点（等 B站 SSR 应用 hydrate 完成再插）
+    insertPanelWhenReady();
 
     // 监测面板是否被 Vue 重渲染移除，自动重新插入
     startPanelSurvival();
@@ -1434,6 +1429,36 @@ B站视频字幕：
 
   let panelSurvivalTimer = null;
 
+  // B站视频页首屏是 SSR 渲染：客户端 Vue 根实例 mount 时会 hydrate 现有 DOM。
+  // 若在 hydrate 完成前把面板插入 #danmukuBox，Vue 会判定 server DOM 与 vnode
+  // 不一致，退回整树重建（替换 #app）；新导航栏组件随后二次挂载报错，
+  // 顶部导航栏就会变空。所以必须等 hydrate 结束（__vue__ 出现）后再插入。
+  function isBiliAppHydrating() {
+    const app = document.getElementById('app');
+    if (!app || app.__vue__) return false;
+    return app.hasAttribute('data-server-rendered');
+  }
+
+  function insertPanelWhenReady(deadline) {
+    if (panelEl.isConnected) return;
+    deadline = deadline || (performance.now() + 10000);
+    if (isBiliAppHydrating()) {
+      if (performance.now() < deadline) {
+        requestAnimationFrame(() => insertPanelWhenReady(deadline));
+      } else {
+        // 兜底：长时间未 hydrate 时插到 body，避免破坏 SSR DOM
+        document.body.appendChild(panelEl);
+      }
+      return;
+    }
+    const box = document.getElementById('danmukuBox');
+    if (box) {
+      box.insertBefore(panelEl, box.firstChild);
+    } else {
+      document.body.appendChild(panelEl);
+    }
+  }
+
   function startPanelSurvival() {
     stopPanelSurvival();
     if (!panelEl) return;
@@ -1460,6 +1485,7 @@ B站视频字幕：
     attempts = attempts || 0;
     requestAnimationFrame(() => {
       if (panelEl.isConnected) return; // 已被其他逻辑插入
+      if (isBiliAppHydrating()) return; // SSR 尚未 hydrate，等存活定时器下次重试
       const box = document.getElementById('danmukuBox');
       if (box) {
         box.insertBefore(panelEl, box.firstChild);
